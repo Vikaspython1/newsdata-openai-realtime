@@ -20,6 +20,7 @@ import sys
 
 import websockets
 
+import display
 from newsdata_client import NewsdataClient
 
 REALTIME_MODEL = os.environ.get(
@@ -102,11 +103,11 @@ def _format_results(payload):
         articles.append(
             {
                 "title": art.get("title"),
-                "source": art.get("source_id"),
-                "published": art.get("pubDate"),
-                "summary": art.get("ai_summary") or art.get("description"),
-                "keywords": art.get("keywords") or [],
-                "sentiment": art.get("sentiment"),
+                "source": display.source_name(art, default=None),
+                "published": art.get("published_at"),
+                "summary": display.summary_text(art),
+                "keywords": display.as_list(art.get("keyword")),
+                "sentiment": display.sentiment_label(art),
             }
         )
     return {"articles": articles}

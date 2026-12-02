@@ -1,10 +1,11 @@
-"""Client for the newsdata.io news API.
+"""Client for the newsdata.io news API (v2).
 
 The API key is read from NEWSDATA_API_KEY. Only free-tier query parameters are
 sent by default; paid-only query parameters are sent only when paid mode is
 enabled and are automatically dropped (with one retry) if the API rejects them.
-Paid *response* fields (sentiment, ai_*, ...) are simply read from each result
-when present, so they are safe to request on a free key.
+Paid *response* fields (the nested ``ai`` block: summary, sentiment, tag, ...)
+are simply read from each result when present, so they are safe to request on a
+free key.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import time
 
 import requests
 
-BASE_URL = "https://newsdata.io/api/1"
+BASE_URL = "https://newsdata.io/api/2"
 DEFAULT_TIMEOUT = 30
 
 
@@ -83,9 +84,19 @@ class NewsdataClient:
 
         if isinstance(payload, dict) and payload.get("status") == "error":
             message = ""
+            code = ""
             results = payload.get("results")
             if isinstance(results, dict):
-                message = results.get("message", "")
+                message = results.get("message", "") or ""
+                code = str(results.get("code", "") or "")
+            if code == "Unauthorized":
+                raise AuthError("newsdata.io rejected the API key (401). Check NEWSDATA_API_KEY.")
+            if code in ("RateLimitExceeded", "TooManyRequests"):
+                raise RateLimitError("Rate limit reached (429). Wait a moment and try again.")
+            if code == "UnsupportedParameter":
+                raise PaidParamError(
+                    message or "newsdata.io rejected a parameter; likely paid-only on a free key."
+                )
             raise NewsdataError(message or "newsdata.io returned an error.")
         return payload
 
@@ -107,6 +118,7 @@ class NewsdataClient:
             raise
 
     def latest(self, query=None, country=None, language=None, category=None, page=None):
+        """Fetch one page of the latest news from the v2 ``/2/news`` endpoint."""
         free = {
             "q": query,
             "country": country,
@@ -116,11 +128,11 @@ class NewsdataClient:
         }
         paid = {}
         if _truthy(os.environ.get("ENABLE_FULL_CONTENT")):
-            paid["full_content"] = 1
-        return self.fetch("latest", free, paid)
+            paid["content"] = 1
+        return self.fetch("news", free, paid)
 
     def iter_articles(self, max_articles=20, **kwargs):
-        """Yield up to ``max_articles`` results, following the nextPage cursor."""
+        """Yield up to ``max_articles`` results, following the next_page cursor."""
         collected = 0
         page = kwargs.pop("page", None)
         while True:
@@ -131,7 +143,7 @@ class NewsdataClient:
                 collected += 1
                 if collected >= max_articles:
                     return
-            page = payload.get("nextPage")
+            page = payload.get("next_page")
             if not page:
                 return
             time.sleep(0.3)
